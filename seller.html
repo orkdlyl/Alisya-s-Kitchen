@@ -82,7 +82,9 @@
                     <option value="cancelled">Cancelled</option>
                     <option value="all">All</option>
                 </select>
+                <button type="button" onclick="deletePastOrders()" class="rounded-xl border border-espresso/20 bg-white px-3 py-2 text-xs font-bold text-terracotta hover:bg-red-50"><i class="fa-regular fa-trash-can"></i> Delete past orders</button>
             </div>
+            <div id="order-summary"></div>
             <div id="orders" class="space-y-3"></div>
         </section>
 
@@ -406,7 +408,22 @@
             return h * 60 + Number(m[2] || 0);
         }
 
+        // Order count for the latest baking day (newest date), cancelled orders not counted
+        function renderSummary() {
+            const el = $('order-summary');
+            if (!state.drops.length) { el.innerHTML = ''; return; }
+            const latest = state.drops.reduce((a, b) => b.date > a.date ? b : a);
+            const mine = state.orders.filter(o => o.drop_id === latest.id && o.status !== 'cancelled');
+            const sum = k => mine.reduce((t, o) => t + (o[k] || 0), 0);
+            el.innerHTML = `
+                <div class="bg-basilLight text-basil rounded-xl px-4 py-3 text-sm font-semibold">
+                    <b>${mine.length}</b> order${mine.length === 1 ? '' : 's'} for ${dayName(latest.date)} ${esc(latest.date)}
+                    <span class="font-normal"> · ${sum('mini')} Mini · ${sum('regular')} Regular · ${sum('fries')} Fries · ${sum('pasta')} Pasta</span>
+                </div>`;
+        }
+
         function renderOrders() {
+            renderSummary();
             const f = $('order-filter').value;
             const sortBy = $('order-sort').value;
             const t = o => new Date(o.created_at).getTime();
@@ -460,6 +477,23 @@
             await refreshOrders(); toast(status === 'cancelled' ? 'Order cancelled — trays returned' : 'Updated');
         }
         function cancelOrder(id) { if (confirm('Cancel this order? Its trays go back on sale.')) setStatus(id, 'cancelled'); }
+
+        // Delete every order whose baking day is before today (or whose baking day no longer exists)
+        async function deletePastOrders() {
+            const today = iso(new Date());
+            const old = state.orders.filter(o => { const d = dateOf(o.drop_id); return d === '?' || d < today; });
+            if (!old.length) { toast('No past orders to delete'); return; }
+            if (!confirm(`Permanently delete ${old.length} order(s) from past baking days? This cannot be undone.`)) return;
+            const ids = old.map(o => o.id);
+            // .select() returns the rows that were really deleted (Supabase hides blocked deletes otherwise)
+            const { data: gone, error } = await sb.from('orders').delete().in('id', ids).select('id,receipt_path');
+            if (error) { toast('Could not delete: ' + error.message); return; }
+            if (!gone || !gone.length) { toast('Nothing was deleted. Supabase is blocking it: add the delete policy (see SQL).'); return; }
+            const paths = gone.map(o => o.receipt_path).filter(Boolean);
+            if (paths.length) await sb.storage.from('receipts').remove(paths);
+            await refreshOrders();
+            toast(`Deleted ${gone.length} of ${old.length} past order(s)`);
+        }
 
         // Refresh orders + online counts without touching unsaved edits
         async function refreshOrders() {
