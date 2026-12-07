@@ -482,17 +482,17 @@
         async function deletePastOrders() {
             const today = iso(new Date());
             const old = state.orders.filter(o => { const d = dateOf(o.drop_id); return d === '?' || d < today; });
-            if (!old.length) { toast('No past orders to delete'); return; }
-            if (!confirm(`Permanently delete ${old.length} order(s) from past baking days? This cannot be undone.`)) return;
+            if (!old.length) { alert(`No past orders found.\nYour device date is ${today}.\nOrders loaded: ${state.orders.length}`); return; }
+            if (!confirm(`Permanently delete ${old.length} order(s) from baking days before ${today}? This cannot be undone.`)) return;
             const ids = old.map(o => o.id);
-            // .select() returns the rows that were really deleted (Supabase hides blocked deletes otherwise)
             const { data: gone, error } = await sb.from('orders').delete().in('id', ids).select('id,receipt_path');
-            if (error) { toast('Could not delete: ' + error.message); return; }
-            if (!gone || !gone.length) { toast('Nothing was deleted. Supabase is blocking it: add the delete policy (see SQL).'); return; }
+            if (error) { alert('Delete failed:\n' + error.message + (error.details ? '\n' + error.details : '')); return; }
+            if (!gone || !gone.length) { alert('0 orders were deleted.\nSupabase is blocking the delete (missing RLS policy).\nRun the SQL "create policy ... for delete to authenticated" in the Supabase SQL editor, then try again.'); return; }
             const paths = gone.map(o => o.receipt_path).filter(Boolean);
-            if (paths.length) await sb.storage.from('receipts').remove(paths);
+            let note = '';
+            if (paths.length) { const r = await sb.storage.from('receipts').remove(paths); if (r.error) note = '\nReceipt images could not be removed: ' + r.error.message; }
             await refreshOrders();
-            toast(`Deleted ${gone.length} of ${old.length} past order(s)`);
+            alert(`Deleted ${gone.length} of ${old.length} past order(s).` + note);
         }
 
         // Refresh orders + online counts without touching unsaved edits
